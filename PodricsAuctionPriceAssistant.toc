@@ -1,0 +1,8 @@
+## Interface: 16001
+## Title: Podric's Auction Price Assistant
+## Notes: Replies to linked item price requests using Auctionator's existing scan data.
+## Author: Mesprite
+## Version: 0.1.1
+## Dependencies: Auctionator
+## SavedVariables: PodricsAuctionPriceAssistantDB
+Main.lua

@@ -1,0 +1,62 @@
+name: Automatically tag addon releases
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'PodricsAuctionPriceAssistant.toc'
+permissions:
+  contents: write
+concurrency:
+  group: addon-release
+  cancel-in-progress: false
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check version and privacy
+        id: version
+        env:
+          BEFORE: ${{ github.event.before }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$BEFORE" =~ ^0+$ ]]; then exit 0; fi
+          version_from() { sed -nE 's/^## Version:[[:space:]]*([^[:space:]]+)[[:space:]]*$/\1/p' | tr -d '\r'; }
+          version=$(version_from < PodricsAuctionPriceAssistant.toc)
+          previous=$(git show "$BEFORE:PodricsAuctionPriceAssistant.toc" | version_from)
+          if [[ "$version" == "$previous" ]]; then exit 0; fi
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta)([.-]?[0-9]+)?)?$ ]]
+          tag="v$version"
+          if git show-ref --verify --quiet "refs/tags/$tag"; then exit 1; fi
+          grep -Fxq "# $tag" CHANGELOG.md
+          if git diff --quiet "$BEFORE" "$GITHUB_SHA" -- CHANGELOG.md; then exit 1; fi
+          grep -Fxq 'manual-changelog:' .pkgmeta
+          grep -Fxq '  filename: CHANGELOG.md' .pkgmeta
+          grep -Fxq '  markup-type: markdown' .pkgmeta
+          if grep -Eq '[[:alnum:]_.%+-]+@[[:alnum:].-]+\.[[:alpha:]]{2,}' CHANGELOG.md; then exit 1; fi
+          while IFS= read -r email; do
+            case "$email" in
+              ?*@users.noreply.github.com|noreply@github.com) ;;
+              *) echo 'Non-noreply Git identity detected; release blocked.'; exit 1 ;;
+            esac
+          done < <(git log --format='%ae%n%ce' "$BEFORE..$GITHUB_SHA")
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Validate Lua
+        if: steps.version.outputs.tag != ''
+        run: |
+          sudo apt-get update && sudo apt-get install -y lua5.1
+          luac5.1 -p Main.lua
+      - name: Publish version tag
+        if: steps.version.outputs.tag != ''
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git tag -a "$TAG" "$GITHUB_SHA" -m "Addon release $TAG"
+          git push origin "refs/tags/$TAG"
